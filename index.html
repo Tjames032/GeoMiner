@@ -23,7 +23,8 @@
 <title>GeoMiner</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 30 12 16 30 2 12Z' fill='%230b1211' stroke='%234fd6ae' stroke-width='2'/><path d='M16 2 30 12 16 30 2 12Z' fill='%234fd6ae' fill-opacity='.28'/><circle cx='16' cy='13' r='3.2' fill='%23baf6ff'/></svg>">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""
+      onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'">
 <style>
   :root{
     --panel: rgba(11,18,17,.86);
@@ -39,7 +40,7 @@
   *{box-sizing:border-box}
   html,body{height:100%;margin:0}
   body{font-family:var(--sans);color:var(--ink)}
-  #map{position:fixed;inset:0;background:#080d0e}
+    #map{position:fixed;top:0;right:0;bottom:0;left:0;background:#080d0e}
   .leaflet-container{background:#080d0e}
   /* night-ops tint: only while the dark base layer is active */
   body.base-dark .leaflet-tile-pane{
@@ -567,7 +568,23 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
+  // Leaflet is the one thing everything below depends on. If unpkg is down or
+  // blocked (school/work networks often block it), load the identical file
+  // from jsDelivr instead — same integrity hash, so it must be byte-for-byte equal.
+  if (!window.L) document.write('<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" ' +
+    'integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""><\/script>');
+</script>
+<script>
 "use strict";
+
+// Both CDNs failed: say so on the intro screen instead of leaving a dead "Enter" button.
+if (!window.L) {
+  const sub = document.querySelector("#introContent .sub");
+  if (sub) sub.textContent = "The map library couldn't load. Check your connection and refresh the page.";
+  const btn = document.getElementById("enterMap");
+  if (btn) { btn.disabled = true; btn.style.opacity = ".45"; btn.style.cursor = "default"; }
+  throw new Error("Leaflet failed to load from unpkg and jsDelivr");
+}
 
 /* ================= map & base layers ================= */
 
