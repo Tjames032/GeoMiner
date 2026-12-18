@@ -15,10 +15,10 @@
     outside official GB coverage (e.g. over Northern Ireland / open sea);
     anything outside easting 0–700 km / northing 0–1300 km shows
     "Outside BNG area".
-  • Nominatim usage policy: requests are debounced (600 ms, min 3 chars,
-    max 5 results) and the browser sends a Referer header identifying the page.
-    If you ever host this publicly with real traffic, add your contact email
-    to the request URL:  &email=you@example.com
+  • Nominatim usage policy forbids client-side autocomplete, so place search
+    runs only on Enter (min 3 chars, max 5 results); the browser's Referer
+    header identifies the page. If you ever host this publicly with real
+    traffic, add your contact email to the request URL:  &email=you@example.com
   • Crosshair guides (toggle with X) follow the cursor to help you read
     positions precisely — desktop only.
 -->
@@ -26,7 +26,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Geo</title>
+<title>GeoView</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
@@ -315,10 +315,12 @@ const BASE_LAYERS = [
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}",
     opts: { maxZoom: 13,
       attribution: "Shaded relief &copy; Esri, USGS" } },
-  { name: "CartoDB Positron", key: "5",
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    opts: { maxZoom: 20, subdomains: "abcd",
-      attribution: "&copy; OpenStreetMap contributors &copy; <a href='https://carto.com/attributions'>CARTO</a>" } },
+  // replaces CARTO Positron, whose tiles now return "API KEY REQUIRED"
+  { name: "Esri Light Gray", key: "5",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    labels: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+    opts: { maxZoom: 18, maxNativeZoom: 16,
+      attribution: "Basemap &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS User Community" } },
 ];
 
 let activeLayer = null;
@@ -326,7 +328,10 @@ const layerButtons = [];
 const layersPanel = document.getElementById("layers");
 
 BASE_LAYERS.forEach((def, i) => {
-  def.layer = L.tileLayer(def.url, def.opts);
+  const tiles = L.tileLayer(def.url, def.opts);
+  def.layer = def.labels
+    ? L.layerGroup([tiles, L.tileLayer(def.labels, { ...def.opts, attribution: "", zIndex: 2 })])
+    : tiles;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.setAttribute("aria-pressed", "false");
@@ -494,7 +499,7 @@ const chV = document.getElementById("chV");
 const current = { dd: null, dms: null, bng: null };
 
 function updateReadout(latlng) {
-  const { lat, lng } = latlng;
+  const { lat, lng } = latlng.wrap();   // panned onto another world copy → still report −180…180
   current.dd  = fmtDD(lat, lng);
   current.dms = fmtDMS(lat, lng);
   current.bng = fmtBNG(lat, lng);
@@ -595,18 +600,19 @@ function buildPopup(lat, lng, id) {
   return wrap;
 }
 
-// Open-Elevation: free, no key. Can be slow — abort after 8 s and fail softly.
+// Open-Meteo elevation API (Copernicus DEM, ~90 m): free, no key, CORS-enabled.
+// (Open-Elevation, used originally, now answers 503.) Abort after 8 s, fail softly.
 async function fetchElevation(lat, lng, id) {
   const out = () => document.getElementById("elev-" + id); // popup may have closed
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const url = "https://api.open-elevation.com/api/v1/lookup?locations=" +
-                lat.toFixed(6) + "," + lng.toFixed(6);
+    const url = "https://api.open-meteo.com/v1/elevation?latitude=" +
+                lat.toFixed(6) + "&longitude=" + lng.toFixed(6);
     const res = await fetch(url, { signal: ctrl.signal });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    const elev = data && data.results && data.results[0] && data.results[0].elevation;
+    const elev = data && data.elevation && data.elevation[0];
     const node = out();
     if (node) node.textContent = (typeof elev === "number")
       ? Math.round(elev) + " m a.s.l." : "Elevation unavailable";
@@ -620,13 +626,15 @@ async function fetchElevation(lat, lng, id) {
 
 map.on("click", e => {
   updateReadout(e.latlng);                     // touch devices: tap = readout too
+  const geo = e.latlng.wrap();                 // real-world coords even on a wrapped copy
   const id = ++pinId;
+  // marker stays at the clicked (unwrapped) spot so it lands under the cursor
   const m = L.marker(e.latlng, { icon: pinIcon, keyboard: false }).addTo(pinsGroup);
-  m.bindPopup(buildPopup(e.latlng.lat, e.latlng.lng, id), { minWidth: 235 });
+  m.bindPopup(buildPopup(geo.lat, geo.lng, id), { minWidth: 235 });
   m.openPopup();
   pinTotal++;
   refreshPinFoot();
-  fetchElevation(e.latlng.lat, e.latlng.lng, id);
+  fetchElevation(geo.lat, geo.lng, id);
 });
 
 document.getElementById("clearPins").addEventListener("click", () => {
@@ -638,14 +646,14 @@ document.getElementById("clearPins").addEventListener("click", () => {
 /* ================= search (Nominatim) ================= */
 /*
   Nominatim usage policy (https://operations.osmfoundation.org/policies/nominatim/):
-  max 1 request/second, identify your application, no autocomplete-per-keystroke.
-  We debounce 600 ms, require ≥3 chars, cap at 5 results, and the browser's
-  Referer header identifies this page. For a publicly hosted deployment add
-  "&email=you@example.com" to the URL below.
+  max 1 request/second, identify your application, no client-side autocomplete.
+  So we search only on Enter, require ≥3 chars, cap at 5 results, and the
+  browser's Referer header identifies this page. For a publicly hosted
+  deployment add "&email=you@example.com" to the URL below.
 */
 const qInput = document.getElementById("q");
 const resultsEl = document.getElementById("results");
-let debounceTimer = null, lastQuery = "", searchAbort = null;
+let lastQuery = "", searchAbort = null;
 
 function clearResults() { resultsEl.innerHTML = ""; }
 
@@ -701,16 +709,13 @@ async function runSearch(q) {
 }
 
 qInput.addEventListener("input", () => {
-  clearTimeout(debounceTimer);
-  const q = qInput.value.trim();
-  if (q.length < 3) { clearResults(); return; }
-  debounceTimer = setTimeout(() => runSearch(q), 600);
+  if (qInput.value.trim().length >= 3) showMessage("Press Enter to search");
+  else clearResults();
 });
 qInput.addEventListener("keydown", e => {
   if (e.key === "Enter") {
-    clearTimeout(debounceTimer);
     const q = qInput.value.trim();
-    if (q.length >= 2) runSearch(q);
+    if (q.length >= 3) runSearch(q);
   } else if (e.key === "Escape") {
     clearResults(); qInput.blur();
   }
